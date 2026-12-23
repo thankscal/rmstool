@@ -86,7 +86,6 @@
 </div>
 
 <script>
-// 要刪除的欄位（共 15 個）
 const REMOVE_COLS = [
   "DocID","FileType","LockedUserId","ImageCount","DocNoteCount",
   "DocClass","OffLine","LastFileDate","DocKey","DocUrl",
@@ -107,7 +106,7 @@ const downloadBtn = document.getElementById('downloadBtn');
 const previewWrap = document.getElementById('previewWrap');
 const previewTable = document.getElementById('previewTable');
 
-let file1Data = null; // { name, rows, headers, sheetName }
+let file1Data = null;
 let file2Data = null;
 let processedWorkbook = null;
 
@@ -126,6 +125,10 @@ function setupDropzone(dz, input, which) {
 }
 setupDropzone(dropzone1, fileInput1, 1);
 setupDropzone(dropzone2, fileInput2, 2);
+
+function norm(s) {
+  return String(s == null ? '' : s).replace(/^\uFEFF/, '').trim().toLowerCase();
+}
 
 function handleFile(file, which) {
   const st = which === 1 ? status1 : status2;
@@ -150,8 +153,7 @@ function handleFile(file, which) {
         st.className = 'file-status ok';
         dz.classList.add('loaded');
       } else {
-        // 驗證檔案二必須有 Check 欄位
-        const hasCheck = headers.some(h => h.toLowerCase() === 'check');
+        const hasCheck = headers.some(h => norm(h) === 'check');
         if (!hasCheck) {
           st.textContent = `錯誤：檔案二缺少 Check 欄位，請確認上傳正確的檔案二（By Aircraft）。`;
           st.className = 'file-status err';
@@ -193,67 +195,77 @@ function tryMerge() {
     return;
   }
 
-  // 驗證檔案二有 Check
-  const checkIdx2 = file2Data.headers.findIndex(h => h.toLowerCase() === 'check');
+  const checkIdx2 = file2Data.headers.findIndex(h => norm(h) === 'check');
   if (checkIdx2 === -1) {
     statusEl.textContent = '錯誤：檔案二缺少 Check 欄位。';
     return;
   }
 
-  // 找 Doc Number 欄位
-  const docNumIdx1 = file1Data.headers.findIndex(h => h.toLowerCase() === 'doc number');
-  const docNumIdx2 = file2Data.headers.findIndex(h => h.toLowerCase() === 'doc number');
+  const docNumIdx1 = file1Data.headers.findIndex(h => norm(h) === 'doc number');
+  const docNumIdx2 = file2Data.headers.findIndex(h => norm(h) === 'doc number');
   if (docNumIdx1 === -1 || docNumIdx2 === -1) {
     statusEl.textContent = '錯誤：找不到 Doc Number 欄位，無法比對。';
     return;
   }
 
-  // 建立檔案二 Doc Number -> Check 對照表
+  // 偵錯：顯示 Check 欄位索引與前幾筆值
+  console.log('檔案二 headers:', file2Data.headers);
+  console.log('checkIdx2:', checkIdx2, 'docNumIdx2:', docNumIdx2);
+  console.log('檔案二前 3 列:', file2Data.rows.slice(1,4).map(r => ({doc: r[docNumIdx2], check: r[checkIdx2]})));
+
+  // 建立對照表（保留第一筆非空 Check）
   const checkMap = new Map();
   for (let i = 1; i < file2Data.rows.length; i++) {
     const r = file2Data.rows[i];
     const key = String(r[docNumIdx2] ?? '').trim();
     if (!key) continue;
-    if (!checkMap.has(key)) checkMap.set(key, String(r[checkIdx2] ?? '').trim());
+    const val = String(r[checkIdx2] ?? '').trim();
+    if (!checkMap.has(key) || (checkMap.get(key) === '' && val !== '')) {
+      checkMap.set(key, val);
+    }
   }
 
-  // 以檔案一為主，新增 Check 欄位
+  console.log('checkMap size:', checkMap.size);
+  console.log('checkMap sample:', Array.from(checkMap.entries()).slice(0,5));
+
   const newHeaders = [...file1Data.headers, 'Check'];
   const newRows = [newHeaders];
-  let matched = 0, unmatched = 0;
+  let matched = 0, unmatched = 0, emptyCheck = 0;
 
   for (let i = 1; i < file1Data.rows.length; i++) {
     const r = file1Data.rows[i];
     const key = String(r[docNumIdx1] ?? '').trim();
     let checkVal = '';
-    if (key && checkMap.has(key)) { checkVal = checkMap.get(key); matched++; }
-    else { unmatched++; }
+    if (key && checkMap.has(key)) {
+      checkVal = checkMap.get(key);
+      matched++;
+      if (checkVal === '') emptyCheck++;
+    } else {
+      unmatched++;
+    }
     newRows.push([...r, checkVal]);
   }
 
-  // 刪除指定欄位
-  const removeSet = new Set(REMOVE_COLS.map(c => c.toLowerCase()));
+  const removeSet = new Set(REMOVE_COLS.map(c => norm(c)));
   const keepIdx = [];
   const removedFound = [];
   newHeaders.forEach((h, i) => {
-    if (removeSet.has(h.toLowerCase())) removedFound.push(h);
+    if (removeSet.has(norm(h))) removedFound.push(h);
     else keepIdx.push(i);
   });
 
   const finalRows = newRows.map(r => keepIdx.map(i => r[i] !== undefined ? r[i] : ''));
 
-  // 建立 workbook
   const newWb = XLSX.utils.book_new();
   const newWs = XLSX.utils.aoa_to_sheet(finalRows);
   XLSX.utils.book_append_sheet(newWb, newWs, file1Data.sheetName);
   processedWorkbook = newWb;
 
-  // 顯示資訊
   if (removedFound.length) {
     removedList.textContent = '已刪除欄位：' + removedFound.join('、');
     removedList.style.display = 'block';
   }
-  mergeInfo.textContent = `比對結果：檔案一 ${file1Data.rows.length-1} 筆，成功比對 ${matched} 筆，未比對到 ${unmatched} 筆（Check 留空）。`;
+  mergeInfo.textContent = `比對結果：檔案一 ${file1Data.rows.length-1} 筆，成功比對 ${matched} 筆（其中 Check 為空 ${emptyCheck} 筆），未比對到 ${unmatched} 筆（Check 留空）。`;
   mergeInfo.style.display = 'block';
 
   infoEl.textContent = `檔案一：${file1Data.name}｜檔案二：${file2Data.name}｜原始 ${newHeaders.length} 欄 → 保留 ${keepIdx.length} 欄｜共 ${finalRows.length-1} 筆`;
