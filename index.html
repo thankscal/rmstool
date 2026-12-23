@@ -7,16 +7,25 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
   body { font-family: "Microsoft JhengHei", Arial, sans-serif; background:#f5f7fa; margin:0; padding:24px; color:#222; }
-  .container { max-width: 1000px; margin: 0 auto; background:#fff; border-radius:12px; box-shadow:0 4px 16px rgba(0,0,0,.08); padding:24px 28px; }
+  .container { max-width: 1100px; margin: 0 auto; background:#fff; border-radius:12px; box-shadow:0 4px 16px rgba(0,0,0,.08); padding:24px 28px; }
   h1 { font-size: 20px; margin:0 0 6px; }
   .sub { color:#666; font-size:13px; margin-bottom:18px; }
+  .upload-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px; }
+  @media (max-width:720px){ .upload-grid{ grid-template-columns:1fr; } }
+  .upload-card { border:1px solid #e5e7eb; border-radius:10px; padding:14px; background:#fafbfc; }
+  .upload-card h2 { font-size:15px; margin:0 0 4px; }
+  .upload-card .desc { font-size:12px; color:#666; margin-bottom:10px; line-height:1.5; }
   .dropzone {
-    border: 2px dashed #9bb7d4; border-radius:10px; padding:28px; text-align:center;
-    background:#f8fbff; cursor:pointer; transition:.2s; margin-bottom:16px;
+    border: 2px dashed #9bb7d4; border-radius:10px; padding:20px; text-align:center;
+    background:#f8fbff; cursor:pointer; transition:.2s;
   }
   .dropzone:hover, .dropzone.dragover { background:#eaf3ff; border-color:#3b82f6; }
-  .dropzone p { margin:6px 0; color:#555; }
-  .dropzone .hint { font-size:12px; color:#888; }
+  .dropzone p { margin:4px 0; color:#555; font-size:13px; }
+  .dropzone .hint { font-size:11px; color:#888; }
+  .dropzone.loaded { border-color:#22c55e; background:#f0fdf4; }
+  .file-status { font-size:12px; margin-top:8px; min-height:16px; }
+  .file-status.ok { color:#15803d; }
+  .file-status.err { color:#b91c1c; }
   button {
     background:#2563eb; color:#fff; border:none; border-radius:8px; padding:10px 20px;
     font-size:15px; cursor:pointer; transition:.2s; margin-right:8px;
@@ -25,6 +34,7 @@
   button:disabled { background:#c7d2e0; cursor:not-allowed; }
   .status { font-size:13px; color:#2563eb; margin:10px 0; min-height:20px; }
   .removed-list { font-size:12px; color:#b91c1c; background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:8px 12px; margin-bottom:14px; display:none; }
+  .merge-info { font-size:12px; color:#0369a1; background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:8px 12px; margin-bottom:14px; display:none; }
   .preview-wrap { overflow:auto; max-height:420px; border:1px solid #e5e7eb; border-radius:8px; margin-top:12px; }
   table { border-collapse:collapse; width:100%; font-size:12px; }
   th, td { border:1px solid #e5e7eb; padding:6px 8px; white-space:nowrap; text-align:left; }
@@ -36,15 +46,34 @@
 <body>
 <div class="container">
   <h1>RMS維護紀錄-檔案編輯</h1>
-  <div class="sub">上傳 Excel 檔案，自動刪除指定欄位後下載。</div>
+  <div class="sub">上傳檔案一（Full Text Search）與檔案二（By Aircraft），以 Doc Number 交叉比對，將檔案二的 Check 欄位合併到檔案一，並刪除指定欄位後下載。</div>
 
-  <div class="dropzone" id="dropzone">
-    <p><strong>點擊選擇檔案</strong> 或將 Excel 檔案拖曳到此</p>
-    <p class="hint">支援 .xlsx / .xls</p>
-    <input type="file" id="fileInput" accept=".xlsx,.xls" hidden>
+  <div class="upload-grid">
+    <div class="upload-card">
+      <h2>檔案一（Full Text Search）</h2>
+      <div class="desc">Search：By Full Text Search｜地點：KHH｜時間區段與檔案二相同｜Export → Excel</div>
+      <div class="dropzone" id="dropzone1">
+        <p><strong>點擊選擇檔案一</strong> 或拖曳到此</p>
+        <p class="hint">.xlsx / .xls</p>
+        <input type="file" id="fileInput1" accept=".xlsx,.xls" hidden>
+      </div>
+      <div class="file-status" id="status1"></div>
+    </div>
+
+    <div class="upload-card">
+      <h2>檔案二（By Aircraft）</h2>
+      <div class="desc">Search：By Aircraft｜地點：KHH｜時間區段與檔案一相同｜Export → Excel（需含 Check 欄位）</div>
+      <div class="dropzone" id="dropzone2">
+        <p><strong>點擊選擇檔案二</strong> 或拖曳到此</p>
+        <p class="hint">.xlsx / .xls</p>
+        <input type="file" id="fileInput2" accept=".xlsx,.xls" hidden>
+      </div>
+      <div class="file-status" id="status2"></div>
+    </div>
   </div>
 
   <div class="removed-list" id="removedList"></div>
+  <div class="merge-info" id="mergeInfo"></div>
 
   <div class="info" id="info"></div>
   <div class="status" id="status"></div>
@@ -64,101 +93,175 @@ const REMOVE_COLS = [
   "RepositoryId","Index No","WorkOrder","Barcode","OrigFileName"
 ];
 
-const dropzone = document.getElementById('dropzone');
-const fileInput = document.getElementById('fileInput');
+const dropzone1 = document.getElementById('dropzone1');
+const dropzone2 = document.getElementById('dropzone2');
+const fileInput1 = document.getElementById('fileInput1');
+const fileInput2 = document.getElementById('fileInput2');
+const status1 = document.getElementById('status1');
+const status2 = document.getElementById('status2');
 const statusEl = document.getElementById('status');
 const infoEl = document.getElementById('info');
 const removedList = document.getElementById('removedList');
+const mergeInfo = document.getElementById('mergeInfo');
 const downloadBtn = document.getElementById('downloadBtn');
 const previewWrap = document.getElementById('previewWrap');
 const previewTable = document.getElementById('previewTable');
 
+let file1Data = null; // { name, rows, headers, sheetName }
+let file2Data = null;
 let processedWorkbook = null;
-let processedRows = [];
-let processedHeaders = [];
 
-dropzone.addEventListener('click', () => fileInput.click());
-fileInput.addEventListener('change', e => {
-  if (e.target.files.length) handleFile(e.target.files[0]);
-});
-dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
-dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
-dropzone.addEventListener('drop', e => {
-  e.preventDefault();
-  dropzone.classList.remove('dragover');
-  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
-});
+function setupDropzone(dz, input, which) {
+  dz.addEventListener('click', () => input.click());
+  input.addEventListener('change', e => {
+    if (e.target.files.length) handleFile(e.target.files[0], which);
+  });
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0], which);
+  });
+}
+setupDropzone(dropzone1, fileInput1, 1);
+setupDropzone(dropzone2, fileInput2, 2);
 
-function handleFile(file) {
-  statusEl.textContent = '讀取中...';
-  infoEl.textContent = '';
-  removedList.style.display = 'none';
-  previewWrap.style.display = 'none';
-  downloadBtn.disabled = true;
-  processedWorkbook = null;
+function handleFile(file, which) {
+  const st = which === 1 ? status1 : status2;
+  const dz = which === 1 ? dropzone1 : dropzone2;
+  st.textContent = '讀取中...';
+  st.className = 'file-status';
 
   const reader = new FileReader();
   reader.onload = evt => {
     try {
       const data = new Uint8Array(evt.target.result);
       const wb = XLSX.read(data, { type: 'array', cellDates: false });
-      processWorkbook(wb, file.name);
+      const sheetName = wb.SheetNames[0];
+      const ws = wb.Sheets[sheetName];
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+      if (!rows.length) { st.textContent = '工作表是空的'; st.className='file-status err'; return; }
+      const headers = rows[0].map(h => String(h).trim());
+
+      if (which === 1) {
+        file1Data = { name: file.name, rows, headers, sheetName };
+        st.textContent = `已載入檔案一：${file.name}（${rows.length-1} 筆）`;
+        st.className = 'file-status ok';
+        dz.classList.add('loaded');
+      } else {
+        // 驗證檔案二必須有 Check 欄位
+        const hasCheck = headers.some(h => h.toLowerCase() === 'check');
+        if (!hasCheck) {
+          st.textContent = `錯誤：檔案二缺少 Check 欄位，請確認上傳正確的檔案二（By Aircraft）。`;
+          st.className = 'file-status err';
+          dz.classList.remove('loaded');
+          file2Data = null;
+          resetOutput();
+          return;
+        }
+        file2Data = { name: file.name, rows, headers, sheetName };
+        st.textContent = `已載入檔案二：${file.name}（${rows.length-1} 筆，含 Check 欄位）`;
+        st.className = 'file-status ok';
+        dz.classList.add('loaded');
+      }
+
+      tryMerge();
     } catch (err) {
-      statusEl.textContent = '讀取失敗：' + err.message;
+      st.textContent = '讀取失敗：' + err.message;
+      st.className = 'file-status err';
     }
   };
-  reader.onerror = () => { statusEl.textContent = '檔案讀取錯誤'; };
+  reader.onerror = () => { st.textContent = '檔案讀取錯誤'; st.className = 'file-status err'; };
   reader.readAsArrayBuffer(file);
 }
 
-function processWorkbook(wb, fileName) {
-  const sheetName = wb.SheetNames[0];
-  const ws = wb.Sheets[sheetName];
+function resetOutput() {
+  processedWorkbook = null;
+  downloadBtn.disabled = true;
+  previewWrap.style.display = 'none';
+  removedList.style.display = 'none';
+  mergeInfo.style.display = 'none';
+  infoEl.textContent = '';
+  statusEl.textContent = '';
+}
 
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
-
-  if (!rows.length) {
-    statusEl.textContent = '工作表是空的';
+function tryMerge() {
+  resetOutput();
+  if (!file1Data || !file2Data) {
+    statusEl.textContent = '請同時上傳檔案一與檔案二。';
     return;
   }
 
-  const headers = rows[0].map(h => String(h).trim());
-  const removeSet = new Set(REMOVE_COLS.map(c => c.toLowerCase()));
+  // 驗證檔案二有 Check
+  const checkIdx2 = file2Data.headers.findIndex(h => h.toLowerCase() === 'check');
+  if (checkIdx2 === -1) {
+    statusEl.textContent = '錯誤：檔案二缺少 Check 欄位。';
+    return;
+  }
 
+  // 找 Doc Number 欄位
+  const docNumIdx1 = file1Data.headers.findIndex(h => h.toLowerCase() === 'doc number');
+  const docNumIdx2 = file2Data.headers.findIndex(h => h.toLowerCase() === 'doc number');
+  if (docNumIdx1 === -1 || docNumIdx2 === -1) {
+    statusEl.textContent = '錯誤：找不到 Doc Number 欄位，無法比對。';
+    return;
+  }
+
+  // 建立檔案二 Doc Number -> Check 對照表
+  const checkMap = new Map();
+  for (let i = 1; i < file2Data.rows.length; i++) {
+    const r = file2Data.rows[i];
+    const key = String(r[docNumIdx2] ?? '').trim();
+    if (!key) continue;
+    if (!checkMap.has(key)) checkMap.set(key, String(r[checkIdx2] ?? '').trim());
+  }
+
+  // 以檔案一為主，新增 Check 欄位
+  const newHeaders = [...file1Data.headers, 'Check'];
+  const newRows = [newHeaders];
+  let matched = 0, unmatched = 0;
+
+  for (let i = 1; i < file1Data.rows.length; i++) {
+    const r = file1Data.rows[i];
+    const key = String(r[docNumIdx1] ?? '').trim();
+    let checkVal = '';
+    if (key && checkMap.has(key)) { checkVal = checkMap.get(key); matched++; }
+    else { unmatched++; }
+    newRows.push([...r, checkVal]);
+  }
+
+  // 刪除指定欄位
+  const removeSet = new Set(REMOVE_COLS.map(c => c.toLowerCase()));
   const keepIdx = [];
   const removedFound = [];
-  headers.forEach((h, i) => {
-    if (removeSet.has(h.toLowerCase())) {
-      removedFound.push(h);
-    } else {
-      keepIdx.push(i);
-    }
+  newHeaders.forEach((h, i) => {
+    if (removeSet.has(h.toLowerCase())) removedFound.push(h);
+    else keepIdx.push(i);
   });
 
-  const newRows = rows.map(r => keepIdx.map(i => r[i] !== undefined ? r[i] : ''));
-  processedHeaders = newRows[0];
-  processedRows = newRows;
+  const finalRows = newRows.map(r => keepIdx.map(i => r[i] !== undefined ? r[i] : ''));
 
+  // 建立 workbook
+  const newWb = XLSX.utils.book_new();
+  const newWs = XLSX.utils.aoa_to_sheet(finalRows);
+  XLSX.utils.book_append_sheet(newWb, newWs, file1Data.sheetName);
+  processedWorkbook = newWb;
+
+  // 顯示資訊
   if (removedFound.length) {
     removedList.textContent = '已刪除欄位：' + removedFound.join('、');
     removedList.style.display = 'block';
-  } else {
-    removedList.textContent = '未找到要刪除的欄位（可能欄位名稱不同）';
-    removedList.style.display = 'block';
   }
+  mergeInfo.textContent = `比對結果：檔案一 ${file1Data.rows.length-1} 筆，成功比對 ${matched} 筆，未比對到 ${unmatched} 筆（Check 留空）。`;
+  mergeInfo.style.display = 'block';
 
-  const newWb = XLSX.utils.book_new();
-  const newWs = XLSX.utils.aoa_to_sheet(newRows);
-  XLSX.utils.book_append_sheet(newWb, newWs, sheetName);
-  processedWorkbook = newWb;
+  infoEl.textContent = `檔案一：${file1Data.name}｜檔案二：${file2Data.name}｜原始 ${newHeaders.length} 欄 → 保留 ${keepIdx.length} 欄｜共 ${finalRows.length-1} 筆`;
 
-  infoEl.textContent = `檔案：${fileName} ｜ 工作表：${sheetName} ｜ 原始 ${headers.length} 欄 → 保留 ${keepIdx.length} 欄 ｜ 共 ${newRows.length - 1} 筆資料`;
-
-  renderPreview(newRows);
-
+  renderPreview(finalRows);
   statusEl.textContent = '處理完成，可下載。';
   downloadBtn.disabled = false;
-  downloadBtn.onclick = () => downloadExcel(fileName);
+  downloadBtn.onclick = () => downloadExcel();
 }
 
 function renderPreview(rows) {
@@ -177,10 +280,10 @@ function renderPreview(rows) {
   previewWrap.style.display = 'block';
 }
 
-function downloadExcel(originalName) {
+function downloadExcel() {
   if (!processedWorkbook) return;
-  const base = originalName.replace(/\.(xlsx|xls)$/i, '');
-  const outName = base + '_已刪除欄位.xlsx';
+  const base = (file1Data?.name || 'output').replace(/\.(xlsx|xls)$/i, '');
+  const outName = base + '_合併Check_已刪除欄位.xlsx';
   XLSX.writeFile(processedWorkbook, outName);
   statusEl.textContent = '已下載：' + outName;
 }
